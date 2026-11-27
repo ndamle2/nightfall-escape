@@ -41,6 +41,7 @@ positions, contacts, every move, search and event) for later analysis.
 | Two double-move cards | Two, plus **one more for each contact met** (the contact helps you get away from the scene). |
 | – | Two **false-trail** cards: plant fake footprints near where you really went. |
 | Detectives can undo moves | They can't: an undone search would let them peek for free. |
+| Everyone starts on one of the city's 18 start stations | Everyone starts on a **random station** (never an exit or site); the fugitive at least 3 moves from every detective. |
 
 Unchanged: tickets and the public ticket log, secret tickets, detective tickets passing to the
 fugitive, capture by landing on the fugitive, and the five cities.
@@ -148,6 +149,7 @@ node tools/simulate.js 40 --cfg '{"trail": 6, "reports": "end"}'
 | `gift` | `'double'` | What each contact gives the fugitive: `'double'`, `'secret'` or `null` |
 | `trail` | 0 | Footprints fade after this many moves (0 = never). Made little difference in tests. |
 | `falseTrails` / `trailGift` / `trailRange` | 2 / 0 / 2 | False-trail cards at the start, extra per contact met, and how many stops from the fugitive's station one may go |
+| `starts` / `startGap` | `'anywhere'` / 3 | `'anywhere'`: random starting stations each game, the fugitive at least `startGap` moves from every detective; `'fixed'`: the city's start stations. Bot escape rates barely moved (3/4/5 detectives: 65.5 / 39 / 20.5% vs 66 / 44 / 23.5% fixed), but the detectives begin with about twice as many possible stations. |
 | `reports` | `'now'` | `'end'` holds search results until every detective has moved, so the detectives can't chain off each other's finds within a turn |
 
 ## Computer players

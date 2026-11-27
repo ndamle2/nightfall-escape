@@ -1018,6 +1018,10 @@
         move are shown with a question mark ("7?"): they may be real or fake. Footprints from other moves are always real.</li>
         <li>Two footprints from the same move mean one is real: the fugitive was on one of them.</li>
       </ul>
+      <h3>Starting</h3>
+      <ul>
+        <li>${c.starts === 'fixed' ? "Everyone starts on one of the city's start stations." : `Everyone starts on a random station (never an exit or a contact site). The fugitive starts at least <b>${c.startGap}</b> moves from every detective, so that's all the detectives know at first.`}</li>
+      </ul>
       <h3>Tickets</h3>
       <ul>
         <li><b>Secret tickets</b> (one per detective) work on any line, including the river ferry, and hide which transport was used.</li>

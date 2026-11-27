@@ -46,7 +46,7 @@ function tinyGame(fpos, dets, cfg = {}) {
     sites: [3, 5, 7],
     exits: [9],
     contacts: [3, 5],
-    cfg: { needed: 2, ...cfg },
+    cfg: { needed: 2, starts: 'fixed', ...cfg },
   });
 }
 
@@ -292,6 +292,27 @@ test('an empty search rules a station out of the trail', () => {
   assert.deepStrictEqual([...E.possibleTrail(g, adj, tiny)[1]].sort((a, b) => a - b), [5, 7, 9]);
 });
 
+test('random starts: anywhere off exits and sites, fugitive kept clear of detectives', () => {
+  let rngState = 11;
+  const rng = () => ((rngState = (rngState * 16807) % 2147483647) / 2147483647);
+  const used = new Set();
+  for (const { data: map } of MAPS) {
+    const a = E.buildAdjacency(map);
+    for (let k = 0; k < 20; k++) {
+      const g = E.createGame(map, a, { rng, detectives: [0, 1, 2, 3, 4].map((i) => ({ name: `D${i}` })) });
+      const all = [g.fugitive.start, ...g.detectives.map((d) => d.start)];
+      assert.strictEqual(new Set(all).size, all.length, 'everyone on a different station');
+      for (const s of all) assert.ok(!g.sites.includes(s) && !g.exits.includes(s), 'no start on a site or exit');
+      for (const d of g.detectives) assert.ok(E.hops(a, d.start)[g.fugitive.start] >= g.cfg.startGap);
+      assert.ok(g.cfg.startGap >= 2, 'the gap rarely needs relaxing');
+      assert.ok(E.fugitiveStarts(g, a, map).includes(g.fugitive.start), 'the deduction allows the real start');
+      all.forEach((s) => used.add(`${map.key}:${s}`));
+    }
+  }
+  const fixed = new Set(MAPS.flatMap(({ data: m }) => m.starts.map((s) => `${m.key}:${s}`)));
+  assert.ok([...used].some((s) => !fixed.has(s)), 'not just the old start stations');
+});
+
 test('the true position is always among the possible locations (random games, all cities)', () => {
   let rngState = 7;
   const rng = () => ((rngState = (rngState * 16807) % 2147483647) / 2147483647);
@@ -300,7 +321,7 @@ test('the true position is always among the possible locations (random games, al
     const a = E.buildAdjacency(map);
     const ctx = Bots.context(map, a);
     for (let k = 0; k < 12; k++) {
-      for (const cfg of [{}, { reports: 'end' }, { trail: 4 }, { falseTrails: 6, trailGift: 1 }]) {
+      for (const cfg of [{}, { reports: 'end' }, { trail: 4 }, { falseTrails: 6, trailGift: 1 }, { starts: 'fixed' }]) {
         const g = E.createGame(map, a, { rng, cfg, detectives: [0, 1, 2, 3].map((i) => ({ name: `D${i}` })) });
         assert.strictEqual(g.sites.length, E.DEFAULTS.sites);
         assert.strictEqual(new Set([...g.sites, ...g.exits]).size, g.sites.length + g.exits.length, 'sites and exits never share a station');

@@ -37,6 +37,8 @@
     falseTrails: 2, // false-trail cards the fugitive starts with
     trailGift: 0, // extra false-trail cards per contact met
     trailRange: 2, // a false trail goes within this many stops (any line) of the station the fugitive leaves
+    starts: 'anywhere', // 'anywhere': random stations each game; 'fixed': the city's start stations
+    startGap: 3, // 'anywhere': the fugitive starts at least this many moves from every detective
   };
   // where the exits go, as fractions of the map's width and height
   const EXIT_ANCHORS = {
@@ -90,7 +92,7 @@
    * never on a start station and at least 2 moves from any exit.
    */
   function placeObjectives(map, adj, rng, cfg = DEFAULTS) {
-    const starts = new Set(map.starts);
+    const starts = new Set(cfg.starts === 'fixed' ? map.starts : []);
     const exits = [];
     for (const [ax, ay] of EXIT_ANCHORS[cfg.exits]) {
       // among the three stations nearest this point on the city's edge, not a start
@@ -119,14 +121,60 @@
     return { exits, sites };
   }
 
+  /**
+   * Public: the stations the fugitive may start on. 'fixed': the city's start stations not
+   * taken by a detective. 'anywhere': any station that isn't an exit or a contact site and is
+   * at least cfg.startGap moves from every detective. (Games saved before starts existed: fixed.)
+   */
+  function fugitiveStarts(state, adj, map) {
+    const det = state.detectives.map((d) => d.start);
+    if ((state.cfg.starts || 'fixed') === 'fixed') return map.starts.filter((s) => !det.includes(s));
+    const dist = det.map((d) => hops(adj, d));
+    const gap = state.cfg.startGap ?? 0;
+    return map.stations
+      .map((s) => s.id)
+      .filter((id) => !state.exits.includes(id) && !state.sites.includes(id) && dist.every((d) => (d[id] ?? 99) >= gap));
+  }
+
+  /** Random starting stations: n detectives (spread out, off exits and sites), then the fugitive. */
+  function randomStarts(map, adj, rng, cfg, placed, n) {
+    const free = shuffle(map.stations.map((s) => s.id).filter((id) => !placed.exits.includes(id) && !placed.sites.includes(id)), rng);
+    for (let detGap = 3; detGap >= 1; detGap--) {
+      for (let gap = cfg.startGap; gap >= 1; gap--) {
+        const dets = [];
+        const dist = [];
+        for (const id of free) {
+          if (dets.length >= n) break;
+          if (dist.every((d) => (d[id] ?? 99) >= detGap)) { dets.push(id); dist.push(hops(adj, id)); }
+        }
+        if (dets.length < n) continue;
+        const fug = free.find((id) => !dets.includes(id) && dist.every((d) => (d[id] ?? 99) >= gap));
+        if (fug !== undefined) return { pool: [...dets, fug], gap };
+      }
+    }
+    throw new Error('No room to start.');
+  }
+
   function createGame(map, adj, opts) {
     const rng = opts.rng || Math.random;
     const n = opts.detectives.length;
     if (n < 1 || n > 5) throw new Error('A game needs 1–5 detectives.');
-    if (map.starts.length < n + 1) throw new Error('Not enough start stations.');
     const cfg = { ...DEFAULTS, ...(opts.cfg || {}) };
+    if (cfg.starts === 'fixed' && map.starts.length < n + 1) throw new Error('Not enough start stations.');
     const placed = opts.sites && opts.exits ? { sites: opts.sites, exits: opts.exits } : placeObjectives(map, adj, rng, cfg);
-    const pool = shuffle(map.starts.slice(), rng);
+    let pool;
+    if (cfg.starts === 'fixed') pool = shuffle(map.starts.slice(), rng);
+    else {
+      const r = randomStarts(map, adj, rng, cfg, placed, n);
+      pool = r.pool;
+      cfg.startGap = r.gap; // public: the gap actually used, so the deduction stays right
+      if (opts.fugitiveStart != null) {
+        // a chosen start: never claim a wider gap than it really has
+        const f = opts.fugitiveStart;
+        const ds = opts.detectives.map((d, i) => d.start ?? pool[i]);
+        cfg.startGap = Math.min(cfg.startGap, ...ds.map((d) => hops(adj, d)[f] ?? 99));
+      }
+    }
     const contacts = opts.contacts || shuffle(placed.sites.slice(), rng).slice(0, cfg.dealt).sort((a, b) => a - b);
     const state = {
       version: 2,
@@ -467,9 +515,8 @@
     }
     for (const e of state.log) for (const b of e.blocked || []) excluded[e.round].add(b);
     const maybe = doubtfulPrints(state);
-    const detStarts = new Set(state.detectives.map((d) => d.start));
     const ok = (r, id) => (fixed[r] !== undefined ? fixed[r] === id : !excluded[r].has(id));
-    let set = new Set(map.starts.filter((s) => !detStarts.has(s) && ok(0, s)));
+    let set = new Set(fugitiveStarts(state, adj, map).filter((s) => ok(0, s)));
     const trail = [set];
     for (const entry of state.log) {
       const types = entry.ticket === 'secret' ? TRANSPORTS : [entry.ticket];
@@ -498,6 +545,8 @@
   return {
     DEFAULTS,
     TRANSPORTS,
+    fugitiveStarts,
+    hops,
     DETECTIVE_TICKETS,
     FUGITIVE_TICKETS,
     buildAdjacency,

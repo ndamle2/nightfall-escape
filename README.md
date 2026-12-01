@@ -41,6 +41,7 @@ positions, contacts, every move, search and event) for later analysis.
 | Two double-move cards | Two, plus **one more for each contact met** (the contact helps you get away from the scene). |
 | – | Two **false-trail** cards: plant fake footprints near where you really went. |
 | Detectives can undo moves | They can't: an undone search would let them peek for free. |
+| – | One **roadblock** per detective: instead of moving, block a station within 2 cab stops for the fugitive's next 3 moves. |
 | Everyone starts on one of the city's 18 start stations | Everyone starts on a **random station** (never an exit or site); the fugitive at least 3 moves from every detective. |
 
 Unchanged: tickets and the public ticket log, secret tickets, detective tickets passing to the
@@ -102,6 +103,37 @@ almost as much as a real footprint; placed anywhere, nobody ever finds it. 2 sto
 middle. Starting with 4 cards, or getting one per contact (`trailGift`), also stayed within
 noise.
 
+## Roadblocks
+
+- Each detective has **1** roadblock. Instead of moving (so no search that turn), a detective can
+  set it on any station within **2 cab stops**, except a contact site or a station a detective is on.
+  Exits can be blocked.
+- For the fugitive's next **3** moves it can't stop there. Roadblocks are public, so the
+  deduction (and the shading) knows the fugitive wasn't on a blocked station while it was blocked.
+  A roadblock can corner the fugitive.
+- The detective bot sets one when it has narrowed the fugitive down to 12 stations or fewer and a
+  block would cut off a good share of their next moves, or guard an open exit nearby.
+- The range counts cab stops only: by any line, two metro stops could put a block across the city.
+
+Bot-vs-bot escape rates (200 games per row, fair deals on):
+
+| Detectives | No roadblocks | 1 roadblock each (default) |
+| --- | --- | --- |
+| 3 | 68.5% | 63.0% |
+| 4 | 36.5% | 40.5% |
+| 5 | 20.5% | 23.0% |
+
+The overall effect is within noise, but more of the detectives' wins come from cornering the
+fugitive (4 detectives: 4.5% of games, up to 11.5%).
+
+## Fair deals
+
+Each game is re-dealt (sites, exits, starts and contacts) until the fugitive's shortest route from
+its start, through 3 of its 4 contacts in the best order, and out of the nearest exit is
+**11–15 moves**, ignoring detectives. Before this the median was 14 but 1 deal in 10 needed 17+
+moves (worst: 22 of 24), which left no time to dodge anyone. Each game record has the
+deal's `route_moves`.
+
 ### Lit stations (removed)
 
 An experiment where the metro hubs were lit and a fugitive ending a move on one near a
@@ -150,6 +182,8 @@ node tools/simulate.js 40 --cfg '{"trail": 6, "reports": "end"}'
 | `trail` | 0 | Footprints fade after this many moves (0 = never). Made little difference in tests. |
 | `falseTrails` / `trailGift` / `trailRange` | 2 / 0 / 2 | False-trail cards at the start, extra per contact met, and how many stops from the fugitive's station one may go |
 | `starts` / `startGap` | `'anywhere'` / 3 | `'anywhere'`: random starting stations each game, the fugitive at least `startGap` moves from every detective; `'fixed'`: the city's start stations. Bot escape rates barely moved (3/4/5 detectives: 65.5 / 39 / 20.5% vs 66 / 44 / 23.5% fixed), but the detectives begin with about twice as many possible stations. |
+| `routeMin` / `routeMax` | 11 / 15 | Re-deal until the shortest route is in this range (`0` / `99` to turn off) |
+| `roadblocks` / `blockRange` / `blockTurns` | 1 / 2 / 3 | Roadblocks per detective, how many cab stops away one may go, and for how many fugitive moves it holds |
 | `reports` | `'now'` | `'end'` holds search results until every detective has moved, so the detectives can't chain off each other's finds within a turn |
 
 ## Computer players

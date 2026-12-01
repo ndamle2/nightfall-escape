@@ -33,6 +33,7 @@
   const FUG_COLOR = '#10131b'; // the fugitive is a shadow, ringed in pale light
   const FUG_RING = '#efe9dd';
   const FUG_HL = '#e9b13f';
+  const BLOCK_COLOR = '#ff6b5e'; // roadblock options
   const TICKETS = {
     cab: { label: 'Cab', color: 'var(--cab)' },
     tram: { label: 'Tram', color: 'var(--tram)' },
@@ -40,6 +41,7 @@
     secret: { label: 'Secret', color: 'var(--secret)' },
     double: { label: 'Double', color: 'var(--double)' },
     trail: { label: 'False trail', color: 'var(--fugitive-ring)' },
+    block: { label: 'Roadblock', color: 'var(--block)' },
   };
 
   const LINE_COLORS = { cab: '#e9b13f', tram: '#2fbf80', metro: '#ec5a4e', ferry: '#4d97ec' };
@@ -91,6 +93,8 @@
   let trailArmed = false; // the fugitive will lay a false trail with its next step
   let pendingDecoy = null; // {to, ticket}: step chosen, waiting for where the false trail goes
   let seenSearches = 0; // searches already announced
+  let seenBlocks = 0; // roadblocks already announced
+  let blockArmed = false; // the current (human) detective is picking a station to roadblock
   let prefs = loadPrefs();
   let gameMapKey = null; // the city the current game is played in
   useMap(prefs.mapKey);
@@ -163,6 +167,8 @@
       footprints_found: found.filter((s) => !isDecoy(s)).length,
       doubtful_footprints_found: found.filter((s) => !isDecoy(s) && E.doubtful(g, s.found)).length,
       searches: g.searches.length,
+      roadblocks: (g.blocks || []).length,
+      route_moves: g.fugitive.route ?? '',
       double_moves: g.log.filter((e) => e.double).length / 2,
       secret_tickets: g.log.filter((e) => e.ticket === 'secret').length,
       shading_on: !!g.meta.shading,
@@ -173,7 +179,7 @@
         mapKey: gameMapKey, mapSeed: MAPS[gameMapKey].seed, cfg: g.cfg, sites: g.sites, exits: g.exits,
         fugitive: { start: g.fugitive.start, end: g.fugitive.pos, contacts: g.fugitive.contacts, decoys: g.fugitive.decoys, tickets: g.fugitive.tickets },
         detectives: g.detectives.map((d) => ({ name: d.name, start: d.start, end: d.pos, tickets: d.tickets })),
-        log: g.log, met: g.met, searches: g.searches, history: g.history, events: g.events,
+        log: g.log, met: g.met, searches: g.searches, blocks: g.blocks || [], history: g.history, events: g.events,
       },
     };
   }
@@ -234,6 +240,7 @@
   function applyBotAction(act) {
     if (act.type === 'double') E.useDouble(game);
     else if (act.side === 'F') E.moveFugitive(game, ADJ, act.to, act.ticket, act.decoy ?? null);
+    else if (act.type === 'block') E.placeRoadblock(game, ADJ, act.at);
     else E.moveDetective(game, ADJ, act.to, act.ticket);
     record(act, 'bot');
   }
@@ -256,6 +263,7 @@
       if (side === 'detectives') {
         render();
         announceSearches();
+        announceBlocks();
         // each move stays on screen a moment, and at least until the piece has arrived
         const wait = Math.max(BOT_STEP_MS - (Date.now() - t0), board.busyMs() + 150);
         if (wait > 0) await sleep(wait);
@@ -390,6 +398,7 @@
     game.meta = { mode: pm, created: new Date().toISOString(), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, shading: !!prefs.showPossible };
     game.history = [];
     seenSearches = 0;
+    seenBlocks = 0;
     turnSnapshot = null;
     board.fit();
     if (game.phase === 'over') return enterMode('over');
@@ -404,6 +413,7 @@
     gameMapKey = MAP_KEY;
     game = saved.game;
     seenSearches = game.searches.length;
+    seenBlocks = (game.blocks || []).length;
     let m = saved.mode === 'fugitive' ? 'handoff-fugitive' : saved.mode;
     if (vsBot() && game.phase !== 'over') {
       // no curtains against the computer: go straight to whoever is to move
@@ -490,6 +500,21 @@
       dispatch(`Footprints · ${d.name}`, `The fugitive was at ${s.at} ${s.found === 0 ? 'at the start' : `on move ${s.found}`}`,
         `${ago} move${ago === 1 ? '' : 's'} ago, ${placeName(s.at)}.${fresh.length > 1 ? ` (${fresh.length} trails found this turn.)` : ''}`, 5000);
     }
+  }
+
+  /** Tells everyone about a new roadblock. */
+  function announceBlocks() {
+    if (!game || !game.blocks) return;
+    seenBlocks = Math.min(seenBlocks, game.blocks.length);
+    const fresh = game.blocks.slice(seenBlocks);
+    seenBlocks = game.blocks.length;
+    const b = fresh[fresh.length - 1];
+    if (!b) return;
+    const d = game.detectives[b.by];
+    const n = b.until - b.round;
+    const sub = `The fugitive can't stop there for the next ${n} move${n === 1 ? '' : 's'}. ${placeName(b.at)}.`;
+    if (humanIs('fugitive')) toast(`${d.name} set a roadblock at ${b.at}. You can't stop there for your next ${n} move${n === 1 ? '' : 's'}.`, 5000);
+    else dispatch(`Roadblock · ${d.name}`, `Station ${b.at} is blocked`, sub, 4500);
   }
 
   let dispatchTimer = null;
@@ -643,6 +668,15 @@
         }
         step(id, t);
       });
+    } else if (mode === 'detectives' && game.phase === 'detectives' && blockArmed) {
+      if (!E.blockOptions(game, ADJ).includes(id)) return;
+      const i = game.current;
+      E.placeRoadblock(game, ADJ, id);
+      record({ side: 'D', i, type: 'block', at: id }, 'human');
+      blockArmed = false;
+      if (game.winner) return enterMode('over');
+      render();
+      announceBlocks();
     } else if (mode === 'detectives' && game.phase === 'detectives') {
       const d = game.detectives[game.current];
       const mv = E.detectiveMoves(game, ADJ, game.current).find((m) => m.to === id);
@@ -686,6 +720,7 @@
     if (e.key !== 'Escape') return;
     closePicker();
     if (pendingDecoy && game) { pendingDecoy = null; render(); }
+    if (blockArmed && game) { blockArmed = false; render(); }
   });
 
   // ---------- rendering ----------
@@ -731,6 +766,9 @@
       cleared: E.clearedSites(game),
       prints: game.searches.filter((s) => s.found !== null).map((s) => ({ ...s, doubt: E.doubtful(game, s.found) })),
       decoys: secret ? game.fugitive.decoys : [],
+      blocks: (game.blocks || []).filter((b) => game.round < b.until).map((b) => ({
+        at: b.at, left: b.until - game.round, color: game.detectives[b.by].color, by: game.detectives[b.by].name,
+      })),
     });
 
     let moves = [];
@@ -744,6 +782,10 @@
       moves = E.fugitiveMoves(game, ADJ);
       from = game.fugitive.pos;
       hlColor = FUG_HL;
+    } else if (mode === 'detectives' && game.phase === 'detectives' && blockArmed) {
+      // where the roadblock may go
+      moves = E.blockOptions(game, ADJ).map((to) => ({ to, tickets: [] }));
+      hlColor = BLOCK_COLOR;
     } else if (mode === 'detectives' && game.phase === 'detectives') {
       moves = E.detectiveMoves(game, ADJ, game.current);
       from = game.detectives[game.current].pos;
@@ -852,12 +894,22 @@
       if (game.phase === 'detectives') {
         const d = game.detectives[game.current];
         who = `<span class="dot shield" style="background:${d.color}"></span>${esc(d.name)}`;
-        hint = `At station <b>${d.pos}</b>. Click a highlighted station to move there and search it for footprints. Moves can't be undone.`;
+        const canBlock = E.blockOptions(game, ADJ).length > 0;
+        if (!canBlock) blockArmed = false;
+        const c = cfg();
+        hint = blockArmed
+          ? `Pick a highlighted station within ${c.blockRange} cab stops to <b>roadblock</b>. You won't move or search this turn;
+            the fugitive can't stop there for its next ${c.blockTurns} moves. Contact sites can't be blocked. (Esc to cancel.)`
+          : `At station <b>${d.pos}</b>. Click a highlighted station to move there and search it for footprints. Moves can't be undone.`;
+        if (canBlock) {
+          actions = `<button class="btn ${blockArmed ? '' : 'ghost'}" id="a-block" aria-pressed="${blockArmed}">${
+            blockArmed ? 'Cancel roadblock' : `Set a roadblock (${d.roadblocks})`}</button>`;
+        }
       } else {
         who = 'Detectives done';
         hint = vsBot() ? 'Every detective has moved. End the turn to let the fugitive move.' : 'Every detective has moved. Pass the computer to the fugitive.';
       }
-      actions = game.phase === 'fugitive' ? `<button class="btn" id="a-pass">${vsBot() ? 'End the detectives’ turn' : 'Pass to the fugitive'}</button>` : '';
+      if (game.phase === 'fugitive') actions = `<button class="btn" id="a-pass">${vsBot() ? 'End the detectives’ turn' : 'Pass to the fugitive'}</button>`;
     } else if (mode === 'bot-fugitive') {
       who = `<span class="dot" style="background:${FUG_COLOR}"></span>${esc(game.fugitive.name)} (computer)`;
       hint = 'The fugitive is making its move…';
@@ -879,6 +931,7 @@
       if (pendingDecoy) { pendingDecoy = null; trailArmed = false; } else trailArmed = !trailArmed;
       render();
     });
+    on('a-block', () => { blockArmed = !blockArmed; render(); });
     on('a-undo', () => {
       if (mode === 'fugitive') game = E.clone(turnSnapshot);
       trailArmed = false;
@@ -943,7 +996,7 @@
       html += `<div class="player ${cur ? 'current' : ''}" style="--pc:${d.color}">
         <span class="dot shield" style="background:${d.color}">${i + 1}</span>
         <div><div class="name">${esc(d.name)}</div><div class="where">At ${d.pos}</div></div>
-        <div class="tickets">${ticketChips(d.tickets, ['cab', 'tram', 'metro'])}</div>
+        <div class="tickets">${ticketChips({ ...d.tickets, block: d.roadblocks ?? 0 }, ['cab', 'tram', 'metro', ...(cfg().roadblocks ? ['block'] : [])])}</div>
       </div>`;
     });
     $('#players').innerHTML = html;
@@ -1000,6 +1053,7 @@
         ${c.gift ? `<li>Each contact hands the fugitive a <b>${TICKETS[c.gift].label.toLowerCase()} move</b> card, to get away from the scene.</li>` : ''}
         <li>Once ${c.needed} contacts are met, the <b>exits</b> open. The fugitive escapes the moment they land on one.</li>
         <li>A site the fugitive is shown to have passed through without meeting anyone is <b>cleared</b>: it is not one of their contacts.</li>
+        ${c.routeMax < 99 ? `<li>Every deal is fair: the fugitive's shortest route (ignoring detectives) through ${c.needed} of its contacts and out takes ${c.routeMin}–${c.routeMax} moves.</li>` : ''}
       </ul>
       <h3>Footprints</h3>
       <ul>
@@ -1018,6 +1072,13 @@
         move are shown with a question mark ("7?"): they may be real or fake. Footprints from other moves are always real.</li>
         <li>Two footprints from the same move mean one is real: the fugitive was on one of them.</li>
       </ul>
+      ${c.roadblocks ? `<h3>Roadblocks</h3>
+      <ul>
+        <li>Each detective has <b>${c.roadblocks}</b> roadblock${c.roadblocks === 1 ? '' : 's'}. Instead of moving, a detective can set one on any station within
+        <b>${c.blockRange}</b> cab stops, except a contact site or a station a detective is on.</li>
+        <li>For the fugitive's next <b>${c.blockTurns}</b> moves it can't stop on that station. Roadblocks are public, and a block can corner the fugitive.</li>
+        <li>Setting a roadblock uses the detective's turn: no move, no search.</li>
+      </ul>` : ''}
       <h3>Starting</h3>
       <ul>
         <li>${c.starts === 'fixed' ? "Everyone starts on one of the city's start stations." : `Everyone starts on a random station (never an exit or a contact site). The fugitive starts at least <b>${c.startGap}</b> moves from every detective, so that's all the detectives know at first.`}</li>

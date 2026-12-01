@@ -44,6 +44,7 @@
     guardExit: [0.6, 0.9, 2.2, 4.5], // by contacts met
     search: 1.6,
     spread: 0.75,
+    block: 1.6, // set a roadblock when it is worth at least this (see blockValue)
   };
 
   /** dist[mask][u][v]: fewest moves u→v using only the ticket types in mask. */
@@ -284,7 +285,34 @@
       score += rng() * 0.1;
       if (score < bestScore) { bestScore = score; best = { to: m.to, ticket: t }; }
     }
+    // a roadblock instead, unless this move might catch the fugitive
+    if (bestScore > -1000 && cands.length && cands.length <= 12) {
+      let bb = null, bv = -Infinity;
+      for (const b of E.blockOptions(g, adj)) {
+        const v = blockValue(g, ctx, b, cands, threat) + rng() * 0.05;
+        if (v > bv) { bv = v; bb = b; }
+      }
+      if (bb !== null && bv >= w.block) return { type: 'block', at: bb };
+    }
     return best;
+  }
+
+  /**
+   * How much a roadblock at b hurts the fugitive: the share of its possible stations that could
+   * step onto b next, more when few moves are open to it; and an open exit it could reach soon.
+   */
+  function blockValue(g, ctx, b, cands, threat) {
+    const { adj } = ctx;
+    let next = 0, squeeze = 0;
+    for (const c of cands) {
+      const nbs = new Set(E.TRANSPORTS.flatMap((t) => adj[c][t]));
+      if (!nbs.has(b)) continue;
+      next++;
+      squeeze += 1 / nbs.size;
+    }
+    let v = (2 * next) / cands.length + 2 * squeeze / cands.length;
+    if (g.exits.includes(b) && g.met.length >= g.cfg.needed) v += 3 * Math.exp(-(threat(b) - 1) / 1.5);
+    return v;
   }
 
   return { W, context, fugitiveTurn, detectiveMove, routeLength };

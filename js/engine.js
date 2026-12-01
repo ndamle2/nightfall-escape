@@ -39,6 +39,11 @@
     trailRange: 2, // a false trail goes within this many stops (any line) of the station the fugitive leaves
     starts: 'anywhere', // 'anywhere': random stations each game; 'fixed': the city's start stations
     startGap: 3, // 'anywhere': the fugitive starts at least this many moves from every detective
+    routeMin: 11, // re-deal until the fugitive's shortest route (start, `needed` contacts, an exit)
+    routeMax: 15, //   is between these many moves (ignoring detectives)
+    roadblocks: 1, // roadblocks each detective may set (instead of moving)
+    blockRange: 2, // a roadblock goes within this many cab stops of the detective, never on a contact site
+    blockTurns: 3, // and the fugitive can't stop on it for its next this-many moves
   };
   // where the exits go, as fractions of the map's width and height
   const EXIT_ANCHORS = {
@@ -136,6 +141,21 @@
       .filter((id) => !state.exits.includes(id) && !state.sites.includes(id) && dist.every((d) => (d[id] ?? 99) >= gap));
   }
 
+  /** Fewest moves (any line but the ferry, ignoring detectives) from pos through `need` of
+   * `contacts`, in the best order, and on to the nearest exit. */
+  function shortestRoute(adj, pos, contacts, need, exits) {
+    const D = {};
+    const dist = (a, b) => (D[a] ||= hops(adj, a))[b] ?? 99;
+    let best = Infinity;
+    const go = (p, left, k, len) => {
+      if (len >= best) return;
+      if (k === 0) { best = Math.min(best, len + Math.min(...exits.map((e) => dist(p, e)))); return; }
+      left.forEach((c, i) => go(c, left.filter((_, j) => j !== i), k - 1, len + dist(p, c)));
+    };
+    go(pos, contacts, Math.min(need, contacts.length), 0);
+    return best;
+  }
+
   /** Random starting stations: n detectives (spread out, off exits and sites), then the fugitive. */
   function randomStarts(map, adj, rng, cfg, placed, n) {
     const free = shuffle(map.stations.map((s) => s.id).filter((id) => !placed.exits.includes(id) && !placed.sites.includes(id)), rng);
@@ -161,21 +181,33 @@
     if (n < 1 || n > 5) throw new Error('A game needs 1–5 detectives.');
     const cfg = { ...DEFAULTS, ...(opts.cfg || {}) };
     if (cfg.starts === 'fixed' && map.starts.length < n + 1) throw new Error('Not enough start stations.');
-    const placed = opts.sites && opts.exits ? { sites: opts.sites, exits: opts.exits } : placeObjectives(map, adj, rng, cfg);
-    let pool;
-    if (cfg.starts === 'fixed') pool = shuffle(map.starts.slice(), rng);
-    else {
-      const r = randomStarts(map, adj, rng, cfg, placed, n);
-      pool = r.pool;
-      cfg.startGap = r.gap; // public: the gap actually used, so the deduction stays right
-      if (opts.fugitiveStart != null) {
-        // a chosen start: never claim a wider gap than it really has
-        const f = opts.fugitiveStart;
-        const ds = opts.detectives.map((d, i) => d.start ?? pool[i]);
-        cfg.startGap = Math.min(cfg.startGap, ...ds.map((d) => hops(adj, d)[f] ?? 99));
+    // deal (sites, exits, starts, contacts), re-dealing until the shortest route is fair
+    const given = (opts.sites && opts.exits) || opts.contacts;
+    let deal = null;
+    for (let tries = 0; tries < (given ? 1 : 300); tries++) {
+      const placed = opts.sites && opts.exits ? { sites: opts.sites, exits: opts.exits } : placeObjectives(map, adj, rng, cfg);
+      let pool;
+      let gap = cfg.startGap;
+      if (cfg.starts === 'fixed') pool = shuffle(map.starts.slice(), rng);
+      else {
+        const r = randomStarts(map, adj, rng, cfg, placed, n);
+        pool = r.pool;
+        gap = r.gap;
+        if (opts.fugitiveStart != null) {
+          // a chosen start: never claim a wider gap than it really has
+          const f = opts.fugitiveStart;
+          const ds = opts.detectives.map((d, i) => d.start ?? pool[i]);
+          gap = Math.min(gap, ...ds.map((d) => hops(adj, d)[f] ?? 99));
+        }
       }
+      const contacts = opts.contacts || shuffle(placed.sites.slice(), rng).slice(0, cfg.dealt).sort((a, b) => a - b);
+      const route = shortestRoute(adj, opts.fugitiveStart ?? pool[n], contacts, cfg.needed, placed.exits);
+      const off = Math.max(cfg.routeMin - route, route - cfg.routeMax, 0);
+      if (!deal || off < deal.off) deal = { placed, pool, gap, contacts, route, off };
+      if (off === 0) break;
     }
-    const contacts = opts.contacts || shuffle(placed.sites.slice(), rng).slice(0, cfg.dealt).sort((a, b) => a - b);
+    const { placed, pool, contacts } = deal;
+    if (cfg.starts !== 'fixed') cfg.startGap = deal.gap; // public: the gap actually used, so the deduction stays right
     const state = {
       version: 2,
       rules: 'escape',
@@ -191,6 +223,7 @@
         tickets: { ...FUGITIVE_TICKETS, secret: n, double: DOUBLE_CARDS, trail: cfg.falseTrails },
         contacts, // SECRET: the fugitive's dossier
         decoys: [], // SECRET: false trails laid, { at, round }
+        route: deal.route, // SECRET: moves on the shortest route at the start (for the records)
       },
       detectives: opts.detectives.map((d, i) => ({
         name: d.name,
@@ -198,12 +231,14 @@
         pos: d.start ?? pool[i],
         start: d.start ?? pool[i],
         tickets: { ...DETECTIVE_TICKETS },
+        roadblocks: cfg.roadblocks,
       })),
       current: -1, // index of detective to move (during the detectives phase)
       double: null, // null | 'first' | 'second'
       log: [], // { round, ticket, pos (secret unless revealed), contact, reveal, decoy (public), double, blocked }
       met: [], // public: { site, round } for every contact met
       searches: [], // public: { at, round, by, found } — found: last move the fugitive stood here, or null
+      blocks: [], // public: roadblocks { at, by, round, until }: the fugitive can't stop there on moves round+1..until
       pending: [], // searches made this detectives' turn, reported at its end (cfg.reports 'end')
       events: [], // public notices
       winner: null, // 'fugitive' | 'detectives'
@@ -227,9 +262,12 @@
     [...res].map(([to, tickets]) => ({ to, tickets })).sort((a, b) => a.to - b.to);
 
   /** Legal fugitive moves: [{to, tickets:[...]}]. Cannot land on a detective. */
+  /** Public: stations roadblocked for the fugitive's next move. */
+  const activeBlocks = (state) => (state.blocks || []).filter((b) => state.round < b.until).map((b) => b.at);
+
   function fugitiveMoves(state, adj) {
     const f = state.fugitive;
-    const blocked = new Set(state.detectives.map((d) => d.pos));
+    const blocked = new Set([...state.detectives.map((d) => d.pos), ...activeBlocks(state)]);
     const res = new Map();
     for (const t of BASIC_TICKETS) {
       if (f.tickets[t] <= 0) continue;
@@ -298,12 +336,12 @@
   }
 
   /** Stations within `range` stops of src, on any line (the ferry too). */
-  function within(adj, src, range) {
+  function within(adj, src, range, types = TRANSPORTS) {
     const seen = new Set([src]);
     let frontier = [src];
     for (let k = 0; k < range; k++) {
       const next = [];
-      for (const u of frontier) for (const t of TRANSPORTS) for (const v of adj[u][t]) if (!seen.has(v)) { seen.add(v); next.push(v); }
+      for (const u of frontier) for (const t of types) for (const v of adj[u][t]) if (!seen.has(v)) { seen.add(v); next.push(v); }
       frontier = next;
     }
     return seen;
@@ -327,7 +365,7 @@
     if (decoy !== null && !decoyOptions(state, adj, to, ticket).includes(decoy)) throw new Error('A false trail can’t go there.');
     const f = state.fugitive;
     const contact = unmetContacts(state).includes(to);
-    const blocked = state.detectives.map((d) => d.pos);
+    const blocked = [...new Set([...state.detectives.map((d) => d.pos), ...activeBlocks(state)])]; // public: it can't be on these
     f.tickets[ticket]--;
     f.pos = to;
     state.round++;
@@ -416,6 +454,34 @@
     const search = { at: to, round: state.round, by: i, found: footprint(state, to) };
     if (state.cfg.reports === 'now') report(state, search);
     else state.pending.push(search);
+    advanceDetective(state, adj);
+    return state;
+  }
+
+  /** Stations the current detective may roadblock: within cfg.blockRange cab stops, not a contact
+   * site, not a detective's station, not already blocked. */
+  function blockOptions(state, adj) {
+    if (state.phase !== 'detectives' || state.winner) return [];
+    const d = state.detectives[state.current];
+    if (!d || !(d.roadblocks > 0)) return [];
+    const taken = new Set([...state.sites, ...state.detectives.map((x) => x.pos), ...activeBlocks(state)]);
+    return [...within(adj, d.pos, state.cfg.blockRange, ['cab'])].filter((s) => !taken.has(s)).sort((a, b) => a - b);
+  }
+
+  /** The current detective sets a roadblock instead of moving (no search this turn). */
+  function placeRoadblock(state, adj, at) {
+    if (state.phase !== 'detectives' || state.winner) throw new Error('It is not the detectives’ turn.');
+    if (!blockOptions(state, adj).includes(at)) throw new Error('A roadblock can’t go there.');
+    const i = state.current;
+    const d = state.detectives[i];
+    d.roadblocks--;
+    const until = state.round + state.cfg.blockTurns;
+    state.blocks.push({ at, by: i, round: state.round, until });
+    const from = state.round + 1;
+    state.events.push({
+      round: state.round,
+      text: `${d.name} set a roadblock at ${at}: the fugitive can't stop there on move${until > from ? `s ${from}–${until}` : ` ${from}`}.`,
+    });
     advanceDetective(state, adj);
     return state;
   }
@@ -547,6 +613,10 @@
     TRANSPORTS,
     fugitiveStarts,
     hops,
+    shortestRoute,
+    activeBlocks,
+    blockOptions,
+    placeRoadblock,
     DETECTIVE_TICKETS,
     FUGITIVE_TICKETS,
     buildAdjacency,

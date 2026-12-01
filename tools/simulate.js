@@ -53,7 +53,8 @@ function playOne(map, adj, ctx, n, rng) {
         g.candN = (g.candN || 0) + 1;
       }
       const m = Bots.detectiveMove(g, ctx, rng);
-      E.moveDetective(g, adj, m.to, m.ticket);
+      if (m.type === 'block') E.placeRoadblock(g, adj, m.at);
+      else E.moveDetective(g, adj, m.to, m.ticket);
     }
   }
   return g;
@@ -62,7 +63,7 @@ function playOne(map, adj, ctx, n, rng) {
 const maps = loadMaps();
 const t0 = Date.now();
 for (const n of dets) {
-  const tally = { decoys: 0, fooled: 0, cands: 0, fugitive: 0, escaped: 0, caught: 0, dawn: 0, cornered: 0, met: 0, prints: 0, rounds: 0, games: 0 };
+  const tally = { blocks: 0, route: 0, decoys: 0, fooled: 0, cands: 0, fugitive: 0, escaped: 0, caught: 0, dawn: 0, cornered: 0, met: 0, prints: 0, rounds: 0, games: 0 };
   const byMap = {};
   for (const { key, data: map } of maps) {
     const adj = E.buildAdjacency(map);
@@ -72,6 +73,8 @@ for (const n of dets) {
       const g = playOne(map, adj, ctx, n, mulberry32(seed + k * 7919 + n * 104729));
       tally.games++;
       tally.met += g.met.length;
+      tally.blocks += g.blocks.length;
+      tally.route += g.fugitive.route;
       tally.decoys += g.fugitive.decoys.length;
       tally.fooled += g.searches.filter((s) => s.found !== null && g.fugitive.decoys.some((d) => d.at === s.at && d.round === s.found)).length;
       tally.prints += g.searches.filter((s) => s.found !== null).length;
@@ -86,7 +89,7 @@ for (const n of dets) {
   const pct = (x) => `${((100 * x) / tally.games).toFixed(1)}%`;
   console.log(
     `${n} detectives, ${tally.games} games: fugitive escapes ${pct(tally.fugitive)} | caught ${pct(tally.caught)}, ` +
-      `dawn ${pct(tally.dawn)}, cornered ${pct(tally.cornered)} | contacts met ${(tally.met / tally.games).toFixed(2)}, false trails ${(tally.decoys / tally.games).toFixed(2)} (found ${(tally.fooled / tally.games).toFixed(2)}), ` +
+      `dawn ${pct(tally.dawn)}, cornered ${pct(tally.cornered)} | route ${(tally.route / tally.games).toFixed(1)}, roadblocks ${(tally.blocks / tally.games).toFixed(2)}, contacts met ${(tally.met / tally.games).toFixed(2)}, false trails ${(tally.decoys / tally.games).toFixed(2)} (found ${(tally.fooled / tally.games).toFixed(2)}), ` +
       `footprints found ${(tally.prints / tally.games).toFixed(1)}, moves ${(tally.rounds / tally.games).toFixed(1)}, ` +
       `possible stations ${(tally.cands / tally.games).toFixed(1)}`
   );

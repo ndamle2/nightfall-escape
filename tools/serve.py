@@ -10,6 +10,7 @@ records/games.csv (created with a header on first use). Everything stays on this
 import csv
 import json
 import os
+import shutil
 import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -23,10 +24,27 @@ COLUMNS = [
     'id', 'finished_at', 'started_at', 'city', 'play_mode', 'fugitive_player', 'detective_player',
     'detectives', 'winner', 'how', 'reason', 'moves', 'contacts_met', 'contacts_needed',
     'false_trails_laid', 'false_trails_found', 'footprints_found', 'doubtful_footprints_found',
-    'searches', 'double_moves', 'secret_tickets', 'shading_on', 'fugitive_name', 'detective_names',
+    'searches', 'roadblocks', 'route_moves', 'double_moves', 'secret_tickets', 'shading_on', 'fugitive_name', 'detective_names',
     'rules', 'game_json',
 ]
 lock = threading.Lock()
+
+
+def upgrade_csv():
+    """An older file (fewer columns) is rewritten with today's header; its old copy is kept as .bak."""
+    if not os.path.exists(CSV_PATH):
+        return
+    with open(CSV_PATH, newline='') as f:
+        r = csv.DictReader(f)
+        if r.fieldnames == COLUMNS:
+            return
+        rows = list(r)
+    shutil.copyfile(CSV_PATH, CSV_PATH + '.bak')
+    with open(CSV_PATH, 'w', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction='ignore')
+        w.writeheader()
+        for row in rows:
+            w.writerow({k: row.get(k, '') for k in COLUMNS})
 
 
 def known_ids():
@@ -59,6 +77,7 @@ class Handler(SimpleHTTPRequestHandler):
                     row[k] = json.dumps(row[k], separators=(',', ':'))
             with lock:
                 os.makedirs(RECORDS, exist_ok=True)
+                upgrade_csv()
                 status = 'duplicate' if str(row['id']) in known_ids() else 'saved'
                 if status == 'saved':
                     new = not os.path.exists(CSV_PATH)

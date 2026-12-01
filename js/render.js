@@ -865,7 +865,7 @@
      *     there; doubt: a false trail was laid that move, so they may be fake)
      *   decoys: [{at, round}] the fugitive's own false trails (only passed when the viewer may see them)
      */
-    setMarks({ sites = [], exits = [], open = false, mine = null, met = [], cleared = [], prints = [], decoys = [] } = {}) {
+    setMarks({ sites = [], exits = [], open = false, mine = null, met = [], cleared = [], prints = [], decoys = [], blocks = [] } = {}) {
       const g = this.clear('marks');
       const tag = (s, dx, dy, w, cls, text, title) => {
         const t = el('g', { transform: `translate(${s.x + dx} ${s.y + dy})`, class: cls }, g);
@@ -889,6 +889,14 @@
         const s = this.st.get(id);
         el('circle', { cx: s.x, cy: s.y, r: 31, class: `mk-exit-ring ${open ? 'open' : ''}` }, g);
         tag(s, 0, -46, 64, `mk-exit ${open ? 'open' : ''}`, 'EXIT', open ? 'Exit: open, the fugitive escapes by landing here' : 'Exit: opens once the fugitive has met its contacts');
+      }
+      // roadblocks: a striped barrier ring, and the fugitive moves it still holds for
+      for (const b of blocks) {
+        const s = this.st.get(b.at);
+        el('circle', { cx: s.x, cy: s.y, r: 27, class: 'mk-block-ring', style: `--bc:${b.color}` }, g);
+        const t = tag(s, -58, 0, 52, 'mk-block', `⛔ ${b.left}`,
+          `Roadblock by ${b.by}: the fugitive can't stop here for ${b.left} more move${b.left === 1 ? '' : 's'}`);
+        t.style.setProperty('--bc', b.color);
       }
       // the newest footprint per station
       const newest = new Map();

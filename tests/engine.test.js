@@ -269,6 +269,71 @@ test('a contact on the same move shows the footprint elsewhere was the fake', ()
   assert.ok(E.possibleLocations(g, adj, tiny).includes(1));
 });
 
+console.log('Roadblocks');
+
+test('a roadblock: within 2 stops, never on a site, uses the move, and stops the fugitive for 3 moves', () => {
+  const g = tinyGame(8, [10]);
+  E.moveFugitive(g, adj, 7, 'cab'); // move 1
+  assert.deepStrictEqual(E.blockOptions(g, adj), [8, 9]); // 10 is the detective's own station
+  assert.throws(() => E.placeRoadblock(g, adj, 7), /can’t go there/); // a contact site
+  E.placeRoadblock(g, adj, 8);
+  assert.strictEqual(g.detectives[0].pos, 10, 'no move');
+  assert.strictEqual(g.detectives[0].roadblocks, 0);
+  assert.strictEqual(g.searches.length, 0, 'no search');
+  assert.strictEqual(g.phase, 'fugitive');
+  assert.match(g.events.at(-1).text, /roadblock at 8.*moves 2–4/);
+  const only6 = () => assert.deepStrictEqual(E.fugitiveMoves(g, adj).map((m) => m.to), [6]);
+  only6();
+  E.moveFugitive(g, adj, 6, 'cab'); // move 2
+  E.moveDetective(g, adj, 9, 'cab');
+  E.moveFugitive(g, adj, 7, 'cab'); // move 3
+  assert.deepStrictEqual(E.blockOptions(g, adj), [], 'one roadblock each');
+  E.moveDetective(g, adj, 10, 'cab');
+  only6(); // move 4: still blocked
+  E.moveFugitive(g, adj, 6, 'cab');
+  E.moveDetective(g, adj, 9, 'cab');
+  assert.deepStrictEqual(E.activeBlocks(g), [], 'lifted after move 4');
+  E.moveFugitive(g, adj, 7, 'cab'); // move 5
+  E.moveDetective(g, adj, 10, 'cab');
+  assert.ok(E.fugitiveMoves(g, adj).some((m) => m.to === 8));
+  // the deduction knows the fugitive was never on 8 during the block
+  const trail = E.possibleTrail(g, adj, tiny);
+  for (const r of [2, 3, 4]) assert.ok(!trail[r].has(8), `move ${r}`);
+});
+
+test('a roadblock can corner the fugitive', () => {
+  const g = tinyGame(8, [10, 6]);
+  E.moveFugitive(g, adj, 7, 'cab'); // between 6 (a detective) and 8
+  E.placeRoadblock(g, adj, 8); // D1
+  E.moveDetective(g, adj, 5, 'cab'); // D2 steps away from 6...
+  assert.strictEqual(g.winner, null, '...so 6 is open again');
+  const h = tinyGame(8, [10, 2]);
+  E.moveFugitive(h, adj, 7, 'cab');
+  E.placeRoadblock(h, adj, 8);
+  E.moveDetective(h, adj, 6, 'metro');
+  assert.strictEqual(h.winner, 'detectives');
+  assert.match(h.reason, /surrounded/);
+});
+
+console.log('Deals');
+
+test('deals are re-dealt until the shortest route is 11–15 moves', () => {
+  let rngState = 5;
+  const rng = () => ((rngState = (rngState * 16807) % 2147483647) / 2147483647);
+  let fair = 0, total = 0;
+  for (const { data: map } of MAPS) {
+    const a = E.buildAdjacency(map);
+    for (let k = 0; k < 30; k++) {
+      const g = E.createGame(map, a, { rng, detectives: [0, 1, 2, 3].map((i) => ({ name: `D${i}` })) });
+      const r = E.shortestRoute(a, g.fugitive.start, g.fugitive.contacts, g.cfg.needed, g.exits);
+      assert.strictEqual(r, g.fugitive.route);
+      total++;
+      if (r >= 11 && r <= 15) fair++;
+    }
+  }
+  assert.strictEqual(fair, total);
+});
+
 console.log('Deduction');
 
 test('possible locations follow the log, and a footprint pins a past position', () => {
@@ -341,7 +406,8 @@ test('the true position is always among the possible locations (random games, al
             }
           } else {
             const m = Bots.detectiveMove(g, ctx, rng);
-            E.moveDetective(g, a, m.to, m.ticket);
+            if (m.type === 'block') E.placeRoadblock(g, a, m.at);
+            else E.moveDetective(g, a, m.to, m.ticket);
           }
           if (!g.winner) {
             assert.ok(E.possibleLocations(g, a, map).includes(g.fugitive.pos), 'true station is possible');

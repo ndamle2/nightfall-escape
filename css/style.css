@@ -1,5 +1,6 @@
 /* Nightfall Run: the city at night. */
 :root {
+  --block: #ff6b5e;
   color-scheme: dark;
   --bg: #0b0f17;
   --panel: #10161f;
@@ -213,6 +214,10 @@ a { color: var(--accent); }
 .mk-print.doubt .mk-text { fill: var(--fugitive-ring); }
 .mk-print.doubt .mk-foot { fill: var(--fugitive-ring); }
 .mk-print.fake { opacity: .95; }
+.mk-block-ring { fill: none; stroke: #ff6b5e; stroke-width: 6; stroke-dasharray: 9 7; pointer-events: none; }
+.mk-block .mk-pill { fill: #2a1416; stroke: var(--bc, #ff6b5e); stroke-width: 2.5; }
+.mk-block .mk-text { fill: #ffd9d4; font-size: 15px; font-weight: 700; }
+.lg-block { width: 16px; height: 16px; border-radius: 50%; border: 3px dashed #ff6b5e; box-sizing: border-box; justify-self: center; }
 .mk-print.fake .mk-pill { fill: #1a1f2a; stroke: var(--muted); stroke-dasharray: 4 3; }
 .mk-print.fake .mk-text { fill: #c3c9d4; text-decoration: line-through; }
 .mk-print.fake .mk-foot { fill: #c3c9d4; }
